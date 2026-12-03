@@ -1,0 +1,62 @@
+name: Publish Ddalkkak test release
+on:
+  push:
+    branches: [ddalkkak-test-publish]
+    paths: [release-inbox/request.json]
+permissions:
+  contents: write
+concurrency:
+  group: ddalkkak-test-publisher
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'givemehun-hue/givemehun' && github.ref == 'refs/heads/ddalkkak-test-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify staged candidate and publish only a test prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          repo='givemehun-hue/givemehun'
+          api="repos/$repo"
+          asset='XboxKoreanPatcher.exe'
+          raw() { gh api -H 'Accept: application/vnd.github.raw+json' "$api/contents/$1?ref=$GITHUB_SHA"; }
+          raw release-inbox/request.json > request.json
+          v=$(jq -er '.version | select(type=="string")' request.json)
+          sha=$(jq -er '.sha256 | select(type=="string")' request.json)
+          size=$(jq -er '.bytes | select(type=="number" and floor==.)' request.json)
+          [[ "$v" =~ ^0\.4\.[0-9]{1,4}$ && "$sha" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[0-9]{5,8}$ && "$size" -le 20000000 ]]
+          tag="xbox-korean-patcher-test-v$v"
+          title="Xbox Korean Patcher $v Test"
+          raw "release-inbox/$v/$asset" > "$asset"
+          [[ $(stat -c %s "$asset") == "$size" && $(sha256sum "$asset" | cut -d' ' -f1) == "$sha" && $(head -c2 "$asset") == MZ ]]
+          notes='Test channel only. This build contains no game, TU, or DLC files. Features may still require Windows and console QA.'
+          lookup() { gh api --paginate --slurp "$api/releases?per_page=100" | jq -c --arg tag "$tag" '[.[][] | select(.tag_name==$tag)] | if length==0 then null elif length==1 then .[0] else error("Duplicate releases") end'; }
+          release=$(lookup)
+          if [[ "$release" == null ]]; then
+            gh release create "$tag" --repo "$repo" --target main --draft --prerelease --latest=false --title "$title" --notes "$notes"
+            release=$(lookup)
+          fi
+          jq -e --arg title "$title" '.prerelease==true and .name==$title' <<< "$release" >/dev/null
+          id=$(jq -er '.id' <<< "$release")
+          count=$(jq '.assets | length' <<< "$release")
+          if [[ "$count" == 0 ]]; then
+            jq -e '.draft==true' <<< "$release" >/dev/null
+            gh release upload "$tag" "$asset" --repo "$repo"
+          fi
+          verify_release() {
+            gh api "$api/releases/$id" | jq -e --arg tag "$tag" --arg asset "$asset" --arg sha "sha256:$sha" --argjson size "$size" --argjson draft "$1" '(.tag_name==$tag and .prerelease==true and .draft==$draft) and ((.assets|length)==1) and (.assets[0] | .name==$asset and .size==$size and .digest==$sha and .state=="uploaded")' >/dev/null
+          }
+          if [[ $(jq -r '.draft' <<< "$release") == true ]]; then
+            verify_release true
+            gh api --method PATCH "$api/releases/$id" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
+          fi
+          verify_release false
+          public="https://github.com/$repo/releases/download/$tag/$asset"
+          curl --retry 4 --retry-all-errors --fail --silent --show-error --location --max-time 80 "$public" -o from-release.exe
+          [[ $(stat -c %s from-release.exe) == "$size" && $(sha256sum from-release.exe | cut -d' ' -f1) == "$sha" ]]
+          printf 'Test prerelease and anonymous binary verified: %s\n' "$public" >> "$GITHUB_STEP_SUMMARY"
