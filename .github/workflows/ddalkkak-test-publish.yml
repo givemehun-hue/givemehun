@@ -38,8 +38,7 @@ jobs:
           lookup() { gh api --paginate --slurp "$api/releases?per_page=100" | jq -c --arg tag "$tag" '[.[][] | select(.tag_name==$tag)] | if length==0 then null elif length==1 then .[0] else error("Duplicate releases") end'; }
           release=$(lookup)
           if [[ "$release" == null ]]; then
-            gh release create "$tag" --repo "$repo" --target main --draft --prerelease --latest=false --title "$title" --notes "$notes"
-            release=$(lookup)
+            release=$(gh api --method POST "$api/releases" -f tag_name="$tag" -f target_commitish=main -f name="$title" -f body="$notes" -F draft=true -F prerelease=true -f make_latest=false)
           fi
           jq -e --arg title "$title" '.prerelease==true and .name==$title' <<< "$release" >/dev/null
           id=$(jq -er '.id' <<< "$release")
