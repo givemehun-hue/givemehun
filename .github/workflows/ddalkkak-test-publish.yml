@@ -2,7 +2,7 @@ name: Publish Ddalkkak test release
 on:
   push:
     branches: [ddalkkak-test-publish]
-    paths: [release-inbox/request.json]
+    paths: [release-inbox/request.json, .github/workflows/ddalkkak-test-publish.yml]
 permissions:
   contents: write
 concurrency:
@@ -24,7 +24,7 @@ jobs:
           repo='givemehun-hue/givemehun'
           api="repos/$repo"
           asset='XboxKoreanPatcher.exe'
-          raw() { gh api -H 'Accept: application/vnd.github.raw+json' "$api/contents/$1?ref=$GITHUB_SHA"; }
+          raw() { curl --fail --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github.raw+json' "https://api.github.com/$api/contents/$1?ref=$GITHUB_SHA"; }
           raw release-inbox/request.json > request.json
           v=$(jq -er '.version | select(type=="string")' request.json)
           sha=$(jq -er '.sha256 | select(type=="string")' request.json)
